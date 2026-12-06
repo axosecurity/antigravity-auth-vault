@@ -51,7 +51,8 @@ function parseTokenEmail(tokenData) {
   if (!tokenData) return '';
   try {
     const data = typeof tokenData === 'string' ? JSON.parse(tokenData) : tokenData;
-    const idToken = data.id_token;
+    if (data.id_token_email) return data.id_token_email;
+    const idToken = data.id_token || (data.token && data.token.id_token);
     if (!idToken) return '';
     const parts = idToken.split('.');
     if (parts.length < 2) return '';
@@ -67,15 +68,24 @@ function parseTokenExpiry(tokenData) {
   if (!tokenData) return '';
   try {
     const data = typeof tokenData === 'string' ? JSON.parse(tokenData) : tokenData;
-    const idToken = data.id_token;
-    if (!idToken) return '';
-    const parts = idToken.split('.');
-    if (parts.length < 2) return '';
-    const payload = Buffer.from(parts[1], 'base64').toString('utf8');
-    const claims = JSON.parse(payload);
-    if (claims.exp) {
-      const dt = new Date(claims.exp * 1000);
-      return dt.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+    const idToken = data.id_token || (data.token && data.token.id_token);
+    if (idToken) {
+      const parts = idToken.split('.');
+      if (parts.length >= 2) {
+        const payload = Buffer.from(parts[1], 'base64').toString('utf8');
+        const claims = JSON.parse(payload);
+        if (claims.exp) {
+          const dt = new Date(claims.exp * 1000);
+          return dt.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+        }
+      }
+    }
+    const expStr = (data.token && data.token.expiry) || data.expiry;
+    if (expStr) {
+      const dt = new Date(expStr);
+      if (!isNaN(dt.getTime())) {
+        return dt.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+      }
     }
     return '';
   } catch (_) {
