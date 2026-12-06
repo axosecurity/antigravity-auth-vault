@@ -140,15 +140,6 @@ async function getProfileQuota(profileDir, force = false) {
 
   if (!fs.existsSync(tokenFile)) return null;
 
-  if (!force && fs.existsSync(cacheFile)) {
-    try {
-      const stats = fs.statSync(cacheFile);
-      if (Date.now() - stats.mtimeMs < CACHE_TTL_MS) {
-        return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-      }
-    } catch (_) {}
-  }
-
   let tokenData;
   try {
     tokenData = JSON.parse(fs.readFileSync(tokenFile, 'utf8'));
