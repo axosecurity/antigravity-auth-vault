@@ -1,17 +1,16 @@
 {
   "name": "antigravity-auth-vault",
   "version": "2.4.0",
-  "description": "Universal Dual-Engine Multi-Account Session Vault (Antigravity & OpenAI Codex) with Zero-Knowledge AES-256 E2EE & Cloud Sync",
+  "description": "Universal Multi-Account Session Vault for Antigravity with Zero-Knowledge AES-256 E2EE & Cloud Sync",
   "main": "bin/cli.js",
   "bin": {
     "antigravity-auth-vault": "./bin/cli.js",
-    "ag-auth": "./bin/cli.js",
-    "codex-auth": "./bin/codex-auth"
+    "ag-auth": "./bin/cli.js"
   },
   "scripts": {
     "install-local": "./install.sh",
     "uninstall-local": "./uninstall.sh",
-    "test": "node bin/ag-auth.js version && node test/quota.test.js && bash -n bin/ag-auth && bash -n bin/codex-auth"
+    "test": "node bin/ag-auth.js version && node test/quota.test.js && bash -n bin/ag-auth"
   },
   "repository": {
     "type": "git",

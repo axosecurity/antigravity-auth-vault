@@ -271,8 +271,7 @@ async function cliDbPush() {
     const p = path.join(PROFILES_DIR, d);
     if (!fs.statSync(p).isDirectory()) continue;
     const hasAg = fs.existsSync(path.join(p, 'antigravity-oauth-token'));
-    const hasCodex = fs.existsSync(path.join(p, 'codex_auth.json'));
-    if (hasAg || hasCodex) {
+    if (hasAg) {
       const payload = { email: d, files: {} };
       for (const fn of fs.readdirSync(p)) {
         const fp = path.join(p, fn);

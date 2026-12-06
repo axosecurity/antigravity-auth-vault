@@ -108,21 +108,19 @@ async function cmdInteractive() {
 }
 
 function showHelp() {
-  console.log(`${BOLD}ag-auth${NC} - Universal Multi-Account Session Vault (${BOLD}Antigravity & OpenAI Codex${NC})`);
+  console.log(`${BOLD}ag-auth${NC} - Universal Multi-Account Session Vault (${BOLD}Antigravity${NC})`);
   console.log(`Pure JavaScript / Node.js Engine (${VERSION})\n`);
   console.log(`${BOLD}Usage:${NC}`);
   console.log('  @                                 Instant interactive switcher with live quotas & plan badges');
   console.log('  @ <profile>                       Directly switch to an account by email/name');
   console.log('  ag-auth switch                    Interactive arrow-key account selector');
-  console.log('  ag-auth switch <profile>          Switch surfaces (Antigravity CLI/IDE/2.0 & OpenAI Codex)');
-  console.log('  ag-auth switch <profile> -t codex Switch only OpenAI Codex credentials');
+  console.log('  ag-auth switch <profile>          Switch surfaces (Antigravity CLI/IDE/2.0)');
   console.log('  ag-auth switch <profile> -t ag    Switch only Antigravity credentials');
   console.log('  ag-auth switch <profile> -s ide   Switch only Antigravity IDE');
   console.log('  ag-auth current                   Show active sessions, runtime surfaces, and quotas');
   console.log('  ag-auth list [--refresh]          List all stored profiles with quotas and plan tiers');
   console.log('  ag-auth quota [profile]           Display detailed quota / subscription dashboard');
-  console.log('  ag-auth save [name]               Archive current session (auto-captures Antigravity + Codex)');
-  console.log('  ag-auth save [name] -t codex      Archive only current OpenAI Codex session');
+  console.log('  ag-auth save [name]               Archive current Antigravity session');
   console.log('  ag-auth detach [-t tool]          Stash active session & clear tokens for clean login');
   console.log('  ag-auth delete [profile]          Remove a profile from vault');
   console.log('  ag-auth uninstall [--purge]       Cleanly delete this tool from computer (keep or wipe data)\n');
@@ -149,7 +147,7 @@ async function main() {
 
   // Parse surface flag (-s / --surface) and tool flag (-t / --tool)
   let surface = 'all';
-  let tool = baseCmd.includes('codex') ? 'codex' : 'auto';
+  let tool = 'antigravity';
   const filteredArgs = [];
 
   for (let i = 0; i < rawArgs.length; i++) {
@@ -172,13 +170,6 @@ async function main() {
   }
 
   let cmd = filteredArgs[0] || '';
-
-  // Shorthand: `ag-auth codex <subcommand>`
-  if (cmd === 'codex') {
-    tool = 'codex';
-    cmd = filteredArgs[1] || 'current';
-    filteredArgs.splice(0, 1);
-  }
 
   if (cmd === '@') {
     await cmdSwitch(filteredArgs[1] || '', surface, tool);

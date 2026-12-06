@@ -1,5 +1,5 @@
 /**
- * Universal Antigravity & OpenAI Codex Auth Vault
+ * Universal Antigravity Auth Vault
  * Core Vault Operations (Save, Switch, List, Quota, Detach, Interactive Picker)
  */
 
@@ -15,8 +15,6 @@ const {
   APP_STORAGE,
   CLI_DIR,
   GEMINI_DIR,
-  CODEX_AUTH,
-  CODEX_SESSION,
   PLATFORM,
   IS_WIN,
   GREEN,
@@ -33,18 +31,6 @@ const {
 const { keyringRead, keyringSync, keyringDelete } = require('./keyring');
 const { readSurfaceState, writeSurfaceState, isProcActive } = require('./surfaces');
 const { getTokenEmail, getTokenExpiry, getProfileQuota, renderProgressBar, colorPct } = require('./quota');
-const {
-  isCodexInstalled,
-  readCodexAuth,
-  readCodexSession,
-  getCodexEmail,
-  getCodexExpiry,
-  getCodexAccountInfo,
-  isCodexDaemonActive,
-  restartCodexDaemon,
-  writeCodexAuth,
-  detachCodex
-} = require('./codex');
 const { getDbConfig, cliDbPush, cliDbAutoPull } = require('./db');
 
 function getVaultProfiles() {
@@ -54,23 +40,17 @@ function getVaultProfiles() {
       const p = path.join(PROFILES_DIR, d);
       if (!fs.statSync(p).isDirectory()) return false;
       const hasAg = fs.existsSync(path.join(p, 'antigravity-oauth-token'));
-      const hasCodex = fs.existsSync(path.join(p, 'codex_auth.json'));
-      return hasAg || hasCodex;
+      return hasAg;
     })
     .sort();
 }
 
 function getProfileType(profileName) {
-  const p = path.join(PROFILES_DIR, profileName);
-  const hasAg = fs.existsSync(path.join(p, 'antigravity-oauth-token'));
-  const hasCodex = fs.existsSync(path.join(p, 'codex_auth.json'));
-  if (hasAg && hasCodex) return 'dual';
-  if (hasCodex) return 'codex';
   return 'antigravity';
 }
 
 async function cmdCurrent() {
-  console.log(`${BOLD}${CYAN}=== Universal Antigravity & OpenAI Codex Active Sessions ===${NC}`);
+  console.log(`${BOLD}${CYAN}=== Universal Antigravity Active Sessions ===${NC}`);
   console.log(`Platform:       ${BOLD}${PLATFORM}${NC}\n`);
 
   // 1. Antigravity Session Status
@@ -141,37 +121,6 @@ async function cmdCurrent() {
       }
     }
   }
-
-  // 2. OpenAI Codex Session Status
-  console.log(`\n${BOLD}${CYAN}--- OpenAI Codex Session ---${NC}`);
-  if (!isCodexInstalled()) {
-    console.log(`${DIM}Codex CLI is not installed on this system.${NC}`);
-  } else {
-    const codexAuth = readCodexAuth();
-    if (!codexAuth) {
-      console.log(`${YELLOW}Status:${NC} Detached / No active Codex auth.json found.`);
-    } else {
-      const codexEmail = getCodexEmail(codexAuth);
-      const codexExp = getCodexExpiry(codexAuth);
-      console.log(`${GREEN}Active Account:${NC} ${BOLD}${codexEmail || 'Authenticated User'}${NC}`);
-      console.log(`Auth Mode:      ${codexAuth.auth_mode || 'chatgpt'}`);
-      if (codexExp) console.log(`Token Expiry:   ${codexExp}`);
-      if (codexAuth.tokens?.account_id) console.log(`Account ID:     ${codexAuth.tokens.account_id}`);
-
-      const daemonActive = isCodexDaemonActive();
-      if (daemonActive) {
-        console.log(`App-Server:     ${GREEN}✔ Running${NC} (persistent local daemon)`);
-      } else {
-        console.log(`App-Server:     ${DIM}○ Inactive${NC} (starts on next codex invocation)`);
-      }
-
-      // Check account plan details
-      const info = await getCodexAccountInfo(codexAuth);
-      if (info?.plan_type) {
-        console.log(`Plan Tier:      ${BOLD}${CYAN}${info.plan_type.toUpperCase()}${NC}${info.organization ? ` (Org: ${info.organization})` : ''}`);
-      }
-    }
-  }
 }
 
 async function cmdSave(targetName, toolChoice = 'auto') {
@@ -184,31 +133,15 @@ async function cmdSave(targetName, toolChoice = 'auto') {
     agEmail = getTokenEmail('keychain');
   }
 
-  const codexAuth = readCodexAuth();
-  const codexSession = readCodexSession();
-  const codexEmail = codexAuth ? getCodexEmail(codexAuth) : '';
-
   const saveAg = (toolChoice === 'all' || toolChoice === 'antigravity' || toolChoice === 'auto') && (agEmail || fs.existsSync(ACTIVE_TOKEN));
-  const saveCodex = (toolChoice === 'all' || toolChoice === 'codex' || toolChoice === 'auto') && codexAuth;
 
-  if (!saveAg && !saveCodex) {
-    console.log(`${RED}Error:${NC} No active Antigravity or Codex session found to save.`);
+  if (!saveAg) {
+    console.log(`${RED}Error:${NC} No active Antigravity session found to save.`);
     process.exit(1);
   }
 
   // Determine profile name
-  let profileName = targetName;
-  if (!profileName) {
-    if (saveAg && saveCodex && agEmail === codexEmail) {
-      profileName = agEmail;
-    } else if (saveAg && !saveCodex) {
-      profileName = agEmail;
-    } else if (saveCodex && !saveAg) {
-      profileName = codexEmail;
-    } else {
-      profileName = agEmail || codexEmail;
-    }
-  }
+  let profileName = targetName || agEmail;
 
   if (!profileName) {
     console.log(`${RED}Error:${NC} Could not auto-detect session email. Specify name: ag-auth save <name>`);
@@ -248,21 +181,11 @@ async function cmdSave(targetName, toolChoice = 'auto') {
     captured.push('Antigravity (CLI, IDE, 2.0)');
   }
 
-  // Save Codex session
-  if (saveCodex) {
-    fs.writeFileSync(path.join(profilePath, 'codex_auth.json'), JSON.stringify(codexAuth, null, 2), 'utf8');
-    if (codexSession) {
-      fs.writeFileSync(path.join(profilePath, 'codex_session.json'), JSON.stringify(codexSession, null, 2), 'utf8');
-    }
-    captured.push('OpenAI Codex (CLI, Daemon)');
-  }
-
   const meta = {
     profile: profileName,
     ag_email: agEmail || null,
-    codex_email: codexEmail || null,
     platform: PLATFORM,
-    tool: (saveAg && saveCodex) ? 'dual' : (saveCodex ? 'codex' : 'antigravity'),
+    tool: 'antigravity',
     saved_at: new Date().toISOString()
   };
   fs.writeFileSync(path.join(profilePath, 'profile.json'), JSON.stringify(meta, null, 2), 'utf8');
@@ -298,24 +221,13 @@ async function cmdSwitch(target, surfaceChoice = 'all', toolChoice = 'auto') {
     process.exit(1);
   }
 
-  const pType = getProfileType(selected);
-  const switchAg = (toolChoice === 'all' || toolChoice === 'antigravity' || toolChoice === 'auto') && (pType === 'antigravity' || pType === 'dual');
-  const switchCodex = (toolChoice === 'all' || toolChoice === 'codex' || toolChoice === 'auto') && (pType === 'codex' || pType === 'dual');
+  const switchAg = (toolChoice === 'all' || toolChoice === 'antigravity' || toolChoice === 'auto');
 
   // Auto-preserve active Antigravity session if switching Antigravity
   if (switchAg) {
     const currentEmail = getTokenEmail(ACTIVE_TOKEN);
     if (currentEmail && currentEmail !== selected) {
       try { await cmdSave(currentEmail, 'antigravity'); } catch (_) {}
-    }
-  }
-
-  // Auto-preserve active Codex session if switching Codex
-  if (switchCodex) {
-    const curCodexAuth = readCodexAuth();
-    const curCodexEmail = getCodexEmail(curCodexAuth);
-    if (curCodexEmail && curCodexEmail !== selected) {
-      try { await cmdSave(curCodexEmail, 'codex'); } catch (_) {}
     }
   }
 
@@ -367,23 +279,6 @@ async function cmdSwitch(target, surfaceChoice = 'all', toolChoice = 'auto') {
     }
   }
 
-  // 2. Switch Codex Surface
-  if (switchCodex) {
-    const codexFile = path.join(profilePath, 'codex_auth.json');
-    if (fs.existsSync(codexFile)) {
-      try {
-        const authData = JSON.parse(fs.readFileSync(codexFile, 'utf8'));
-        const sessFile = path.join(profilePath, 'codex_session.json');
-        const sessData = fs.existsSync(sessFile) ? JSON.parse(fs.readFileSync(sessFile, 'utf8')) : null;
-        writeCodexAuth(authData, sessData);
-        restored.push('OpenAI Codex');
-        if (isCodexDaemonActive()) {
-          console.log(`  ${GREEN}✔ Codex app-server daemon restarted with new credentials.${NC}`);
-        }
-      } catch (_) {}
-    }
-  }
-
   console.log(`${GREEN}✔ Successfully switched to profile:${NC} ${BOLD}${selected}${NC}`);
   console.log(`  Restored surfaces: ${GREEN}${restored.join(', ')}${NC}`);
   await cmdCurrent();
@@ -395,10 +290,8 @@ async function cmdList(refresh = false) {
 
   const profiles = getVaultProfiles();
   const activeAgEmail = getTokenEmail(ACTIVE_TOKEN);
-  const activeCodexAuth = readCodexAuth();
-  const activeCodexEmail = getCodexEmail(activeCodexAuth);
 
-  console.log(`${BOLD}${CYAN}=== Vaulted Antigravity & Codex Profiles & Quotas ===${NC}\n`);
+  console.log(`${BOLD}${CYAN}=== Vaulted Antigravity Profiles & Quotas ===${NC}\n`);
   if (profiles.length === 0) {
     console.log(`${YELLOW}No profiles found in vault.${NC}`);
     console.log(`Run '${BOLD}ag-auth save${NC}' to archive your active session.`);
@@ -418,17 +311,11 @@ async function cmdList(refresh = false) {
 
   for (const p of profiles) {
     const pdir = path.join(PROFILES_DIR, p);
-    const pType = getProfileType(p);
-    const isActiveAg = p === activeAgEmail;
-    const isActiveCodex = p === activeCodexEmail;
-    const isActive = isActiveAg || isActiveCodex;
+    const isActive = p === activeAgEmail;
     const marker = isActive ? `${GREEN}${BOLD}▶ ${NC}` : '  ';
     const tag = isActive ? ` ${GREEN}[ACTIVE]${NC}` : '';
 
-    let badge = '';
-    if (pType === 'dual') badge = `${MAGENTA}[Dual: Antigravity + Codex]${NC}`;
-    else if (pType === 'codex') badge = `${CYAN}[OpenAI Codex]${NC}`;
-    else badge = `${BLUE}[Antigravity]${NC}`;
+    const badge = `${BLUE}[Antigravity]${NC}`;
 
     console.log(`${marker}${BOLD}${p}${NC}${tag} ${badge}`);
 
@@ -452,12 +339,6 @@ async function cmdList(refresh = false) {
         const cwRes = cw.resets_in ? ` ${DIM}(resets: ${cw.resets_in})${NC}` : '';
         console.log(`      Claude:  5h: ${renderProgressBar(c5.pct, 8)} ${colorPct(c5.pct)}${c5Res} | Wk: ${renderProgressBar(cw.pct, 8)} ${colorPct(cw.pct)}${cwRes}`);
       }
-
-      if (q.codex) {
-        const cdx = q.codex;
-        console.log(`      Codex:   Plan: ${BOLD}${CYAN}${cdx.plan_type.toUpperCase()}${NC} | Mode: ${cdx.auth_mode}${cdx.organization ? ` | Org: ${cdx.organization}` : ''}`);
-        if (cdx.token_expiry) console.log(`      Codex Token Expiry: ${cdx.token_expiry}`);
-      }
     }
 
     const agTokenFile = path.join(pdir, 'antigravity-oauth-token');
@@ -471,10 +352,7 @@ async function cmdList(refresh = false) {
 
 function printProfileQuotaCard(p, q, pType, isActive, indent = '  ') {
   const activeBadge = isActive ? ` ${GREEN}${BOLD}[ACTIVE]${NC}` : '';
-  let badge = '';
-  if (pType === 'dual') badge = `${MAGENTA}[Dual: Antigravity + Codex]${NC}`;
-  else if (pType === 'codex') badge = `${CYAN}[OpenAI Codex]${NC}`;
-  else badge = `${BLUE}[Antigravity]${NC}`;
+  const badge = `${BLUE}[Antigravity]${NC}`;
 
   console.log(`${indent}${BOLD}${CYAN}▶ ${p}${NC}${activeBadge} ${badge}`);
 
@@ -505,23 +383,11 @@ function printProfileQuotaCard(p, q, pType, isActive, indent = '  ') {
     console.log(`${indent}        5-Hour Window: ${renderProgressBar(c5.pct, 12)} ${colorPct(c5.pct)}${c5Res}`);
     console.log(`${indent}        Weekly Limit:  ${renderProgressBar(cw.pct, 12)} ${colorPct(cw.pct)}${cwRes}`);
   }
-
-  if (q.codex) {
-    const cdx = q.codex;
-    console.log(`${indent}    ${BOLD}${CYAN}• OpenAI Codex Session:${NC}`);
-    console.log(`${indent}        Plan Tier:     ${BOLD}${GREEN}${cdx.plan_type.toUpperCase()}${NC}`);
-    console.log(`${indent}        Auth Mode:     ${cdx.auth_mode}`);
-    if (cdx.organization) console.log(`${indent}        Organization:  ${cdx.organization}`);
-    if (cdx.account_id) console.log(`${indent}        Account ID:    ${cdx.account_id}`);
-    if (cdx.token_expiry) console.log(`${indent}        Token Expiry:  ${cdx.token_expiry}`);
-  }
 }
 
 async function cmdQuota(targetProfile, refresh = true) {
   ensureVaultDirs();
   const activeAgEmail = getTokenEmail(ACTIVE_TOKEN);
-  const activeCodexAuth = readCodexAuth();
-  const activeCodexEmail = getCodexEmail(activeCodexAuth);
 
   const profiles = getVaultProfiles();
   if (profiles.length === 0) {
@@ -537,9 +403,9 @@ async function cmdQuota(targetProfile, refresh = true) {
       return;
     }
     const pType = getProfileType(targetProfile);
-    const isActive = (targetProfile === activeAgEmail || targetProfile === activeCodexEmail);
+    const isActive = (targetProfile === activeAgEmail);
     console.log(`${BOLD}${CYAN}=== AI Quota & Plan Dashboard ===${NC}`);
-    console.log(`${DIM}Fetching fresh live limits from Google Cloud Code & OpenAI...${NC}\n`);
+    console.log(`${DIM}Fetching fresh live limits from Google Cloud Code...${NC}\n`);
     const q = await getProfileQuota(pdir, refresh);
     printProfileQuotaCard(targetProfile, q, pType, isActive, '  ');
     console.log('');
@@ -548,12 +414,12 @@ async function cmdQuota(targetProfile, refresh = true) {
 
   // Otherwise, refresh and display ALL AI agent profiles in vault
   console.log(`${BOLD}${CYAN}=== Live AI Quotas & Limits (All Agents Freshly Updated) ===${NC}`);
-  console.log(`${DIM}Connecting to Google Cloud Code PA & OpenAI to update latest limits across all agents...${NC}\n`);
+  console.log(`${DIM}Connecting to Google Cloud Code PA to update latest limits across all agents...${NC}\n`);
 
   for (const p of profiles) {
     const pdir = path.join(PROFILES_DIR, p);
     const pType = getProfileType(p);
-    const isActive = (p === activeAgEmail || p === activeCodexEmail);
+    const isActive = (p === activeAgEmail);
     const q = await getProfileQuota(pdir, refresh);
     printProfileQuotaCard(p, q, pType, isActive, '  ');
     console.log('');
@@ -568,13 +434,6 @@ async function cmdDetach(surfaceChoice = 'all', toolChoice = 'all') {
   if (email && (toolChoice === 'all' || toolChoice === 'antigravity')) {
     console.log(`1. Auto-saving active Antigravity session for '${BOLD}${email}${NC}'...`);
     await cmdSave(email, 'antigravity');
-  }
-
-  const codexAuth = readCodexAuth();
-  const codexEmail = getCodexEmail(codexAuth);
-  if (codexEmail && (toolChoice === 'all' || toolChoice === 'codex')) {
-    console.log(`2. Auto-saving active Codex session for '${BOLD}${codexEmail}${NC}'...`);
-    await cmdSave(codexEmail, 'codex');
   }
 
   // Detach Antigravity
@@ -600,16 +459,9 @@ async function cmdDetach(surfaceChoice = 'all', toolChoice = 'all') {
     }
   }
 
-  // Detach Codex
-  if (toolChoice === 'all' || toolChoice === 'codex') {
-    console.log('Detaching OpenAI Codex session...');
-    detachCodex();
-  }
-
   console.log(`${GREEN}✔ Active session(s) successfully detached!${NC}`);
   console.log(`\n${BOLD}${CYAN}Next Steps to Authenticate New Account:${NC}`);
   console.log(`  • Antigravity: Launch CLI (agy) or IDE -> OAuth login -> ${BOLD}ag-auth save${NC}`);
-  console.log(`  • Codex: Run ${BOLD}codex login${NC} -> ${BOLD}ag-auth save${NC}`);
   console.log(`  • Instant Switcher: ${BOLD}@${NC}`);
 }
 
@@ -639,8 +491,6 @@ async function pickInteractive() {
   }
 
   const activeAgEmail = getTokenEmail(ACTIVE_TOKEN);
-  const activeCodexAuth = readCodexAuth();
-  const activeCodexEmail = getCodexEmail(activeCodexAuth);
 
   const items = [];
 
@@ -659,10 +509,6 @@ async function pickInteractive() {
 
   function formatRowQuota(item) {
     const q = item.q;
-    if (item.pType === 'codex') {
-      const plan = (q?.codex?.plan_type || 'FREE').toUpperCase();
-      return `${BLUE}Codex:${NC} ${GREEN}${BOLD}${plan}${NC} ${DIM}(${q?.codex?.auth_mode || 'chatgpt'})${NC}`;
-    }
     if (!q) return `${DIM}Quota unavailable${NC}`;
 
     const parts = [];
@@ -697,7 +543,7 @@ async function pickInteractive() {
 
   let selected = 0;
   for (let i = 0; i < items.length; i++) {
-    if (items[i].name !== activeAgEmail && items[i].name !== activeCodexEmail) {
+    if (items[i].name !== activeAgEmail) {
       selected = i;
       break;
     }
@@ -720,7 +566,7 @@ async function pickInteractive() {
 
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
-        const isActive = (item.name === activeAgEmail || item.name === activeCodexEmail) ? ` ${GREEN}${BOLD}[ACTIVE]${NC}` : '';
+        const isActive = (item.name === activeAgEmail) ? ` ${GREEN}${BOLD}[ACTIVE]${NC}` : '';
         const paddedName = item.name.padEnd(maxNameLen + 1);
         const quotaSummary = formatRowQuota(item);
 
@@ -737,20 +583,9 @@ async function pickInteractive() {
       const sep = `${DIM}${'─'.repeat(74)}${NC}`;
       out += `\r\x1b[K  ${sep}\n\r`;
 
-      let badge = '';
-      if (selItem.pType === 'dual') badge = `${MAGENTA}Dual: Antigravity + Codex${NC}`;
-      else if (selItem.pType === 'codex') badge = `${CYAN}OpenAI Codex${NC}`;
-      else badge = `${BLUE}Google Antigravity${NC}`;
+      const badge = `${BLUE}Google Antigravity${NC}`;
 
       out += `\r\x1b[K  ${BOLD}${CYAN}Details for ${selItem.name}${NC} ${DIM}(${badge}${DIM}):${NC}\n\r`;
-
-      if (selItem.pType === 'codex' || sq?.codex) {
-        const cdx = sq?.codex || {};
-        out += `\r\x1b[K    ${CYAN}• Codex Session:${NC} Plan: ${BOLD}${GREEN}${(cdx.plan_type || 'FREE').toUpperCase()}${NC} | Auth Mode: ${cdx.auth_mode || 'chatgpt'}${cdx.organization ? ` | Org: ${cdx.organization}` : ''}\n\r`;
-        if (cdx.token_expiry) {
-          out += `\r\x1b[K      Token Expiry:  ${cdx.token_expiry}\n\r`;
-        }
-      }
 
       if (sq?.gemini || sq?.claude) {
         if (sq.gemini) {
