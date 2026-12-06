@@ -151,24 +151,84 @@ async function getProfileQuota(profileDir, force = false) {
   let accessToken = tokObj.access_token || tokenData.access_token;
   const refreshToken = tokObj.refresh_token || tokenData.refresh_token;
 
+  const CLOUDCODE_HOSTS = [
+    'https://daily-cloudcode-pa.googleapis.com',
+    'https://cloudcode-pa.googleapis.com'
+  ];
+  const METADATA = {
+    ideType: 'ANTIGRAVITY',
+    platform: 'PLATFORM_UNSPECIFIED',
+    pluginType: 'GEMINI'
+  };
+
   let summary = null;
   let userQuota = null;
   let noLicense = false;
+  let authFailed = false;
+
+  function buildHeaders(token) {
+    const osType = process.platform === 'win32' ? 'windows' : process.platform;
+    return {
+      'Authorization': `Bearer ${token}`,
+      'User-Agent': `antigravity/hub/2.34.0 (aidev_client; os_type=${osType}; arch=${process.arch})`,
+      'X-Goog-Api-Client': 'google-cloud-sdk vscode_cloudshelleditor/0.1',
+      'Client-Metadata': JSON.stringify(METADATA)
+    };
+  }
+
+  async function postWithFallback(endpointPath, body, headers) {
+    for (const host of CLOUDCODE_HOSTS) {
+      try {
+        return await postJson(`${host}${endpointPath}`, body, headers);
+      } catch (err) {
+        const msg = err ? String(err.message) : '';
+        if (msg.includes('HTTP 401')) {
+          authFailed = true;
+          throw err;
+        }
+        if (msg.includes('HTTP 403')) {
+          noLicense = true;
+        }
+      }
+    }
+    return null;
+  }
+
+  async function resolveProjectId(headers) {
+    const loadRes = await postWithFallback('/v1internal:loadCodeAssist', { metadata: METADATA }, headers);
+    if (!loadRes) return null;
+    if (loadRes.cloudaicompanionProject) return loadRes.cloudaicompanionProject;
+
+    // Onboard user if cloudaicompanionProject is missing
+    const allowed = Array.isArray(loadRes.allowedTiers) ? loadRes.allowedTiers : [];
+    const defaultTier = allowed.find(t => t.isDefault) || allowed[0];
+    const tierId = (defaultTier && defaultTier.id) ? defaultTier.id : 'free-tier';
+
+    let onboardRes = await postWithFallback('/v1internal:onboardUser', { tierId, metadata: METADATA }, headers);
+    let attempts = 0;
+    while (onboardRes && !onboardRes.done && onboardRes.name && attempts < 5) {
+      await new Promise(r => setTimeout(r, 1000));
+      onboardRes = await postWithFallback(`/v1internal/${onboardRes.name}`, {}, headers);
+      attempts++;
+    }
+    if (onboardRes && onboardRes.response && onboardRes.response.cloudaicompanionProject) {
+      return onboardRes.response.cloudaicompanionProject.id || onboardRes.response.cloudaicompanionProject;
+    }
+    return null;
+  }
 
   async function fetchQuotaEndpoints(token) {
-    const headers = {
-      'Authorization': `Bearer ${token}`,
-      'User-Agent': 'antigravity/1.0'
-    };
+    noLicense = false;
+    authFailed = false;
+    const headers = buildHeaders(token);
+    const projectId = await resolveProjectId(headers);
+    if (!projectId) {
+      return { summary: null, userQuota: null };
+    }
+    const body = { project: projectId };
     const [sRes, uRes] = await Promise.all([
-      postJson(QUOTA_URL, { project: '' }, headers).catch(err => {
-        if (err && String(err.message).includes('HTTP 403')) noLicense = true;
-        return null;
-      }),
-      postJson(USER_QUOTA_URL, { project: '' }, headers).catch(err => {
-        if (err && String(err.message).includes('HTTP 403')) noLicense = true;
-        return null;
-      })
+      postWithFallback('/v1internal:retrieveUserQuotaSummary', body, headers),
+      postWithFallback('/v1internal:fetchAvailableModels', body, headers)
     ]);
     return { summary: sRes, userQuota: uRes };
   }
@@ -181,7 +241,7 @@ async function getProfileQuota(profileDir, force = false) {
     } catch (_) {}
   }
 
-  if (!summary && !userQuota && !noLicense && refreshToken) {
+  if (!summary && !userQuota && (!noLicense || authFailed) && refreshToken) {
     try {
       const refreshed = await refreshAccessToken(refreshToken);
       accessToken = refreshed.access_token || refreshed;
