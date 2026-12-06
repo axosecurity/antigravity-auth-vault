@@ -123,25 +123,133 @@ async function cmdCurrent() {
   }
 }
 
+async function pickSaveInteractive(candidates) {
+  if (!process.stdin.isTTY || candidates.length === 0) {
+    return candidates[0] || null;
+  }
+
+  let selected = 0;
+  return new Promise((resolve) => {
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.setEncoding('utf8');
+    process.stderr.write('\x1b[?25l');
+
+    let lastRenderedLines = 0;
+
+    function render() {
+      if (lastRenderedLines > 0) {
+        process.stderr.write(`\x1b[${lastRenderedLines}A`);
+      }
+
+      let out = '\r\x1b[K\x1b[1;36mSelect Active Session to Save (↑/↓ arrow keys, Enter to save, q to cancel):\x1b[0m\n\r';
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        const statusBadge = c.alreadySaved
+          ? ` ${YELLOW}[ALREADY SAVED]${NC}`
+          : ` ${GREEN}[NEW]${NC}`;
+        if (i === selected) {
+          out += `\r\x1b[K  ${GREEN}${BOLD}▶ [${i + 1}] ${c.email}${NC} ${DIM}(${c.source})${NC}${statusBadge}\n\r`;
+        } else {
+          out += `\r\x1b[K    ${DIM}[${i + 1}]${NC} ${c.email} ${DIM}(${c.source})${NC}${statusBadge}\n\r`;
+        }
+      }
+
+      process.stderr.write(out);
+      lastRenderedLines = out.split('\n').length - 1;
+    }
+
+    render();
+
+    function cleanup() {
+      process.stdin.setRawMode(false);
+      process.stdin.pause();
+      process.stdin.removeListener('data', onKey);
+      process.stderr.write('\x1b[?25h\n');
+    }
+
+    function onKey(key) {
+      if (key === '\u0003' || key === 'q' || key === 'Q' || key === '\u001b') {
+        cleanup();
+        resolve(null);
+        return;
+      }
+      if (key === '\r' || key === '\n') {
+        cleanup();
+        resolve(candidates[selected]);
+        return;
+      }
+      if (key === '\u001b[A' || key === 'k') {
+        selected = (selected - 1 + candidates.length) % candidates.length;
+        render();
+      } else if (key === '\u001b[B' || key === 'j') {
+        selected = (selected + 1) % candidates.length;
+        render();
+      } else if (key >= '1' && key <= '9') {
+        const idx = parseInt(key, 10) - 1;
+        if (idx < candidates.length) {
+          cleanup();
+          resolve(candidates[idx]);
+        }
+      }
+    }
+
+    process.stdin.on('data', onKey);
+  });
+}
+
 async function cmdSave(targetName, toolChoice = 'auto') {
   ensureVaultDirs();
 
-  let agEmail = '';
-  if (fs.existsSync(ACTIVE_TOKEN)) {
-    agEmail = getTokenEmail(ACTIVE_TOKEN);
-  } else {
-    agEmail = getTokenEmail('keychain');
+  if (targetName && targetName.startsWith('-')) {
+    console.log(`${RED}Error:${NC} Invalid profile name '${targetName}'. Flags cannot be used as profile names.`);
+    process.exit(1);
   }
 
-  const saveAg = (toolChoice === 'all' || toolChoice === 'antigravity' || toolChoice === 'auto') && (agEmail || fs.existsSync(ACTIVE_TOKEN));
+  // Discover available active Antigravity sessions
+  const candidates = [];
+  const seenEmails = new Set();
 
-  if (!saveAg) {
+  if (fs.existsSync(ACTIVE_TOKEN)) {
+    const email = getTokenEmail(ACTIVE_TOKEN);
+    if (email && !seenEmails.has(email)) {
+      seenEmails.add(email);
+      candidates.push({
+        email,
+        source: 'CLI token',
+        alreadySaved: fs.existsSync(path.join(PROFILES_DIR, email, 'antigravity-oauth-token'))
+      });
+    }
+  }
+
+  const krEmail = getTokenEmail('keychain');
+  if (krEmail && !seenEmails.has(krEmail)) {
+    seenEmails.add(krEmail);
+    candidates.push({
+      email: krEmail,
+      source: 'OS keyring',
+      alreadySaved: fs.existsSync(path.join(PROFILES_DIR, krEmail, 'antigravity-oauth-token'))
+    });
+  }
+
+  if (candidates.length === 0 && !fs.existsSync(ACTIVE_TOKEN)) {
     console.log(`${RED}Error:${NC} No active Antigravity session found to save.`);
     process.exit(1);
   }
 
-  // Determine profile name
-  let profileName = targetName || agEmail;
+  let profileName = targetName;
+  if (!profileName) {
+    if (process.stdin.isTTY && candidates.length > 0) {
+      const picked = await pickSaveInteractive(candidates);
+      if (!picked) {
+        console.log(`${DIM}Save cancelled.${NC}`);
+        return;
+      }
+      profileName = picked.email;
+    } else if (candidates.length > 0) {
+      profileName = candidates[0].email;
+    }
+  }
 
   if (!profileName) {
     console.log(`${RED}Error:${NC} Could not auto-detect session email. Specify name: ag-auth save <name>`);
@@ -149,6 +257,23 @@ async function cmdSave(targetName, toolChoice = 'auto') {
   }
 
   const profilePath = path.join(PROFILES_DIR, profileName);
+  const existingTokenFile = path.join(profilePath, 'antigravity-oauth-token');
+
+  // Prevent saving the exact same session twice
+  const currentRawToken = fs.existsSync(ACTIVE_TOKEN)
+    ? fs.readFileSync(ACTIVE_TOKEN, 'utf8').trim()
+    : (keyringRead() || '').trim();
+
+  if (fs.existsSync(existingTokenFile)) {
+    try {
+      const existingRaw = fs.readFileSync(existingTokenFile, 'utf8').trim();
+      if (existingRaw === currentRawToken) {
+        console.log(`${YELLOW}ℹ Session for '${BOLD}${profileName}${NC}${YELLOW}' is already saved in vault (skipped duplicate).${NC}`);
+        return;
+      }
+    } catch (_) {}
+  }
+
   fs.mkdirSync(profilePath, { recursive: true });
   if (!IS_WIN) {
     try { fs.chmodSync(profilePath, 0o700); } catch (_) {}
@@ -157,7 +282,7 @@ async function cmdSave(targetName, toolChoice = 'auto') {
   const captured = [];
 
   // Save Antigravity session
-  if (saveAg) {
+  if (true) {
     if (fs.existsSync(ACTIVE_TOKEN)) {
       fs.copyFileSync(ACTIVE_TOKEN, path.join(profilePath, 'antigravity-oauth-token'));
     } else {
@@ -183,7 +308,7 @@ async function cmdSave(targetName, toolChoice = 'auto') {
 
   const meta = {
     profile: profileName,
-    ag_email: agEmail || null,
+    ag_email: profileName,
     platform: PLATFORM,
     tool: 'antigravity',
     saved_at: new Date().toISOString()
