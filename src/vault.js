@@ -320,7 +320,9 @@ async function cmdList(refresh = false) {
     console.log(`${marker}${BOLD}${p}${NC}${tag} ${badge}`);
 
     const q = quotaMap[p];
-    if (q) {
+    if (q?.error === 'NO_LICENSE') {
+      console.log(`      Quota:   ${DIM}Free / Unlicensed Tier (no Cloud Code license)${NC}`);
+    } else if (q) {
       if (q.gemini || q.claude) {
         const gw = q.gemini?.weekly || {};
         const g5 = q.gemini?.['5h'] || {};
@@ -358,6 +360,10 @@ function printProfileQuotaCard(p, q, pType, isActive, indent = '  ') {
 
   if (!q) {
     console.log(`${indent}    ${YELLOW}Could not retrieve quota details.${NC}\n`);
+    return;
+  }
+  if (q.error === 'NO_LICENSE') {
+    console.log(`${indent}    ${DIM}Free / Unlicensed Tier (Cloud Code license required for quota API)${NC}\n`);
     return;
   }
 
@@ -509,6 +515,7 @@ async function pickInteractive() {
 
   function formatRowQuota(item) {
     const q = item.q;
+    if (q?.error === 'NO_LICENSE') return `${DIM}Free / Unlicensed${NC}`;
     if (!q) return `${DIM}Quota unavailable${NC}`;
 
     const parts = [];

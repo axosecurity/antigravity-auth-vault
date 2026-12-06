@@ -153,6 +153,7 @@ async function getProfileQuota(profileDir, force = false) {
 
   let summary = null;
   let userQuota = null;
+  let noLicense = false;
 
   async function fetchQuotaEndpoints(token) {
     const headers = {
@@ -160,8 +161,14 @@ async function getProfileQuota(profileDir, force = false) {
       'User-Agent': 'antigravity/1.0'
     };
     const [sRes, uRes] = await Promise.all([
-      postJson(QUOTA_URL, { project: '' }, headers).catch(() => null),
-      postJson(USER_QUOTA_URL, { project: '' }, headers).catch(() => null)
+      postJson(QUOTA_URL, { project: '' }, headers).catch(err => {
+        if (err && String(err.message).includes('HTTP 403')) noLicense = true;
+        return null;
+      }),
+      postJson(USER_QUOTA_URL, { project: '' }, headers).catch(err => {
+        if (err && String(err.message).includes('HTTP 403')) noLicense = true;
+        return null;
+      })
     ]);
     return { summary: sRes, userQuota: uRes };
   }
@@ -174,7 +181,7 @@ async function getProfileQuota(profileDir, force = false) {
     } catch (_) {}
   }
 
-  if (!summary && !userQuota && refreshToken) {
+  if (!summary && !userQuota && !noLicense && refreshToken) {
     try {
       const refreshed = await refreshAccessToken(refreshToken);
       accessToken = refreshed.access_token || refreshed;
@@ -194,7 +201,17 @@ async function getProfileQuota(profileDir, force = false) {
     } catch (_) {}
   }
 
-  if (!summary && !userQuota) return null;
+  if (!summary && !userQuota) {
+    if (noLicense) {
+      return {
+        cached_at: new Date().toISOString(),
+        error: 'NO_LICENSE',
+        gemini: null,
+        claude: null
+      };
+    }
+    return null;
+  }
 
   const result = {
     cached_at: new Date().toISOString(),
