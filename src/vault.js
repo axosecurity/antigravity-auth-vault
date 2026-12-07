@@ -623,14 +623,12 @@ async function pickInteractive() {
 
   const activeAgEmail = getTokenEmail(ACTIVE_TOKEN);
 
-  const items = [];
-
-  for (const p of profiles) {
+  const items = await Promise.all(profiles.map(async (p) => {
     const pdir = path.join(PROFILES_DIR, p);
     const pType = getProfileType(p);
-    const q = await getProfileQuota(pdir, false);
-    items.push({ name: p, pType, q });
-  }
+    const q = await getProfileQuota(pdir, false).catch(() => null);
+    return { name: p, pType, q };
+  }));
 
   if (!process.stdin.isTTY) {
     return items[0].name;
